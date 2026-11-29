@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+*.egg-info/
+
+# Database (contains personal data)
+*.db
+*.db-journal
+
+# Environment secrets
+.env
+!.env.example
+
+# Build & portable artifacts
+backend/build/
+portable/AcademyXAI_EWS/*.db
+portable/AcademyXAI_EWS/id_ed25519*
+
+# Node / frontend build
+frontend/node_modules/
+frontend/dist/
+
+# IDE
+.idea/
+.vscode/
