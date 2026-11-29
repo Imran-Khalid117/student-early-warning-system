@@ -13,10 +13,11 @@ __pycache__/
 .env
 !.env.example
 
-# Build & portable artifacts
+# Portable EXE bundle (huge binary artifacts)
+portable/
+
+# Build artifacts
 backend/build/
-portable/AcademyXAI_EWS/*.db
-portable/AcademyXAI_EWS/id_ed25519*
 
 # Node / frontend build
 frontend/node_modules/
