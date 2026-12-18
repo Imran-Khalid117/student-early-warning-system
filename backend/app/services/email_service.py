@@ -11,10 +11,41 @@ from datetime import datetime, timezone
 from email.message import EmailMessage
 import smtplib
 import uuid
+import re
 from sqlalchemy.orm import Session
 
 from app.models import EmailDeliveryLog, StakeholderReport, Student
 from app.services.settings_service import RuntimeConfig
+
+
+def _safe_smtp_error(exc: Exception) -> str:
+    message = str(exc)
+    message = re.sub(r'(?i)(password|pass|authorization|bearer|token|api[_ -]?key)[=: ]+[^,; ]+', r'\1=[redacted]', message)
+    return message[:240] or 'SMTP delivery failed'
+
+
+def send_smtp_test(cfg: RuntimeConfig, recipient_email: str) -> dict[str, str | bool]:
+    if not cfg.smtp_enabled:
+        raise ValueError('SMTP is disabled; enable Live SMTP Delivery first.')
+    if not cfg.smtp_host.strip():
+        raise ValueError('SMTP host is not configured.')
+    msg = EmailMessage()
+    msg['Subject'] = 'Early Warning System - SMTP Test'
+    msg['From'] = f'{cfg.smtp_from_name} <{cfg.smtp_from_email}>'
+    msg['To'] = recipient_email
+    msg.set_content('This is a test email from the Student Early Warning System. No action is required.')
+    try:
+        with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=15) as server:
+            server.ehlo()
+            if cfg.smtp_use_tls:
+                server.starttls()
+                server.ehlo()
+            if cfg.smtp_username.strip():
+                server.login(cfg.smtp_username, cfg.smtp_password)
+            server.send_message(msg)
+    except (OSError, smtplib.SMTPException) as exc:
+        raise ValueError(_safe_smtp_error(exc)) from exc
+    return {'ok': True, 'message': 'SMTP test email sent successfully.'}
 
 
 def _utcnow() -> datetime:
@@ -92,9 +123,9 @@ def send_report_email(
             detail = f"Dispatched via SMTP server {cfg.smtp_host}:{cfg.smtp_port}"
         except Exception as exc:
             report.status = "FAILED"
-            report.error_message = str(exc)
+            report.error_message = _safe_smtp_error(exc)
             delivery_status = "FAILED"
-            detail = f"SMTP delivery failed: {exc}"
+            detail = f"SMTP delivery failed: {report.error_message}"
     else:
         delivery_mode = "simulated_outbox"
         report.status = "SENT"
@@ -102,8 +133,8 @@ def send_report_email(
         report.error_message = None
         delivery_status = "SENT"
         detail = (
-            "Delivered to Simulated Institutional Outbox (SMTP is disabled in Settings; "
-            "enable SMTP with credentials for live external dispatch)."
+            "Delivered to Simulated Institutional Outbox (SMTP is disabled in backend configuration; "
+            "enable SMTP with deployment credentials for live external dispatch)."
         )
 
     log = EmailDeliveryLog(

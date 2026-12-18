@@ -3,9 +3,9 @@ import {
   BarChart3,
   CheckCircle2,
   GraduationCap,
+  LogOut,
   Mail,
   Plus,
-  Settings,
   ShieldAlert,
   Upload,
   Users,
@@ -13,9 +13,13 @@ import {
 } from 'lucide-react';
 import { api } from './api';
 import { CommunicationsView } from './components/CommunicationsView';
+import { AdminSecurityView } from './components/AdminSecurityView';
+import { AttendanceView } from './components/AttendanceView';
+import { LmsView } from './components/LmsView';
+import { AdminLmsView } from './components/AdminLmsView';
 import { DashboardView } from './components/DashboardView';
 import { ImportModal } from './components/ImportModal';
-import { SettingsView } from './components/SettingsView';
+import { LoginView } from './components/LoginView';
 import { StudentDetailModal } from './components/StudentDetailModal';
 import { StudentFormModal } from './components/StudentFormModal';
 import { StudentsTableView } from './components/StudentsTableView';
@@ -25,8 +29,9 @@ import type {
   Student,
   StudentFilters,
 } from './types';
+import type { AuthUser } from './api';
 
-type NavTab = 'dashboard' | 'students' | 'communications' | 'settings';
+type NavTab = 'dashboard' | 'students' | 'communications' | 'attendance' | 'lms' | 'security';
 
 const DEFAULT_FILTERS: StudentFilters = {
   search: '',
@@ -41,6 +46,8 @@ const DEFAULT_FILTERS: StudentFilters = {
 };
 
 export function App() {
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [analytics, setAnalytics] = useState<DashboardAnalytics | null>(null);
   const [studentsData, setStudentsData] = useState<PaginatedStudents | null>(null);
@@ -63,6 +70,7 @@ export function App() {
   }, []);
 
   const refreshDashboard = useCallback(async () => {
+    if (!authUser) return;
     setLoadingDash(true);
     try {
       const data = await api.getDashboard();
@@ -72,9 +80,10 @@ export function App() {
     } finally {
       setLoadingDash(false);
     }
-  }, [notify]);
+  }, [authUser, notify]);
 
   const refreshStudents = useCallback(async () => {
+    if (!authUser) return;
     setLoadingTable(true);
     try {
       const data = await api.getStudents(filters);
@@ -84,7 +93,17 @@ export function App() {
     } finally {
       setLoadingTable(false);
     }
-  }, [filters, notify]);
+  }, [authUser, filters, notify]);
+
+  useEffect(() => {
+    api.getCurrentUser()
+      .then(setAuthUser)
+      .catch(() => setAuthUser(null))
+      .finally(() => setAuthLoading(false));
+    const expired = () => setAuthUser(null);
+    window.addEventListener('ews-auth-expired', expired);
+    return () => window.removeEventListener('ews-auth-expired', expired);
+  }, []);
 
   const refreshAll = useCallback(() => {
     refreshDashboard();
@@ -132,6 +151,21 @@ export function App() {
     }
   };
 
+  const handleLogin = async (username: string, password: string) => {
+    const user = await api.login(username, password);
+    setAuthUser(user);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+    } finally {
+      setAuthUser(null);
+      setAnalytics(null);
+      setStudentsData(null);
+    }
+  };
+
   const navItems: { key: NavTab; label: string; icon: typeof BarChart3; badge?: number }[] = [
     { key: 'dashboard', label: 'Analytics Dashboard', icon: BarChart3 },
     {
@@ -146,8 +180,18 @@ export function App() {
       icon: Mail,
       badge: analytics?.kpis.emails_pending,
     },
-    { key: 'settings', label: 'AI & SMTP Settings', icon: Settings },
+    { key: 'attendance', label: 'Attendance', icon: CheckCircle2 },
+    ...((authUser?.role ?? 'admin') !== 'admin' ? [{ key: 'lms' as NavTab, label: 'Learning', icon: GraduationCap }] : [{ key: 'lms' as NavTab, label: 'LMS', icon: GraduationCap }]),
+    { key: 'security', label: 'Administrator Security', icon: ShieldAlert },
   ];
+
+  if (authLoading) {
+    return <div className="flex min-h-screen items-center justify-center bg-slate-100 text-sm text-slate-500">Checking session…</div>;
+  }
+
+  if (!authUser) {
+    return <LoginView onLogin={handleLogin} />;
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 lg:flex">
@@ -224,6 +268,18 @@ export function App() {
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <div className="hidden text-right sm:block">
+              <div className="text-xs font-semibold text-slate-700">{authUser.username}</div>
+              <div className="text-[10px] uppercase tracking-wide text-slate-400">Administrator</div>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Logout
+            </button>
             <button
               type="button"
               onClick={() => setImportOpen(true)}
@@ -294,7 +350,11 @@ export function App() {
             />
           )}
 
-          {activeTab === 'settings' && <SettingsView onNotify={notify} />}
+          {activeTab === 'attendance' && <AttendanceView role={authUser.role} onNotify={notify} />}
+          {activeTab === 'lms' && authUser.role !== 'admin' && <LmsView role={authUser.role} onNotify={notify} />}
+          {activeTab === 'lms' && authUser.role === 'admin' && <AdminLmsView onNotify={notify} />}
+
+          {activeTab === 'security' && <AdminSecurityView onNotify={notify} />}
         </main>
 
         <footer className="border-t border-slate-200 bg-white px-6 py-3 text-center text-xs text-slate-500">

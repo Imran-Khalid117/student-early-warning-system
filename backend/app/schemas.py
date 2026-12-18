@@ -1,6 +1,6 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
-from pydantic import BaseModel, EmailStr, Field, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 
 RiskCategory = Literal["Critical Risk", "High Risk", "Low Risk"]
@@ -267,6 +267,8 @@ class SystemSettingsResponse(BaseModel):
     openai_api_key_set: bool
     ollama_base_url: str
     ollama_model: str
+    bedrock_region: str
+    bedrock_model: str
 
     smtp_enabled: bool
     smtp_host: str
@@ -279,7 +281,7 @@ class SystemSettingsResponse(BaseModel):
 
 
 class SystemSettingsUpdate(BaseModel):
-    llm_provider: Literal["template", "gemini", "openai", "ollama"] | None = None
+    llm_provider: Literal["template", "gemini", "openai", "ollama", "bedrock"] | None = None
     gemini_api_key: str | None = None
     gemini_model: str | None = None
     openai_api_key: str | None = None
@@ -287,6 +289,8 @@ class SystemSettingsUpdate(BaseModel):
     openai_model: str | None = None
     ollama_base_url: str | None = None
     ollama_model: str | None = None
+    bedrock_region: str | None = None
+    bedrock_model: str | None = None
 
     smtp_enabled: bool | None = None
     smtp_host: str | None = None
@@ -296,6 +300,302 @@ class SystemSettingsUpdate(BaseModel):
     smtp_use_tls: bool | None = None
     smtp_from_email: str | None = None
     smtp_from_name: str | None = None
+
+
+class SmtpTestRequest(BaseModel):
+    recipient_email: EmailStr
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=120)
+    password: str = Field(..., min_length=1, max_length=1024)
+
+
+class AuthUserResponse(BaseModel):
+    id: int
+    username: str
+    role: str
+    csrf_token: str
+    expires_at: datetime
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=1024)
+    new_password: str = Field(..., min_length=12, max_length=1024)
+    confirm_password: str = Field(..., min_length=12, max_length=1024)
+
+
+class SessionResponse(BaseModel):
+    id: int
+    created_at: datetime
+    expires_at: datetime
+    last_seen_at: datetime
+    current: bool
+
+
+class AuditLogResponse(BaseModel):
+    id: int
+    timestamp: datetime
+    actor_user_id: int | None
+    actor_username: str | None
+    action: str
+    target_type: str | None
+    target_id: str | None
+    success: bool
+    client_ip: str | None
+    metadata: dict[str, Any]
+
+
+class AccountProvisionRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=120)
+    password: str = Field(..., min_length=12, max_length=1024)
+    role: Literal["teacher", "student"]
+    student_id: int | None = None
+
+
+class AccountResponse(BaseModel):
+    id: int
+    username: str
+    role: str
+    is_active: bool
+
+
+class TeacherAssignmentRequest(BaseModel):
+    teacher_user_id: int
+    section_id: int
+
+
+class MaterialCreate(BaseModel):
+    section_id: int
+    title: str = Field(..., min_length=1, max_length=240)
+    description: str = ""
+    resource_url: str | None = None
+    is_published: bool = False
+    sort_order: int = 0
+
+
+class MaterialResponse(MaterialCreate):
+    id: int
+    created_by: int
+    original_filename: str | None = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AssignmentCreate(BaseModel):
+    section_id: int
+    title: str = Field(..., min_length=1, max_length=240)
+    instructions: str = ""
+    max_marks: float = Field(..., gt=0)
+    due_at: datetime
+    is_published: bool = False
+
+
+class AssignmentResponse(AssignmentCreate):
+    id: int
+    created_by: int
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SubmissionRequest(BaseModel):
+    text_body: str = ""
+
+
+class GradeRequest(BaseModel):
+    marks: float = Field(..., ge=0)
+    feedback: str = ""
+    publish: bool = False
+
+
+class SubmissionResponse(BaseModel):
+    id: int
+    assignment_id: int
+    student_id: int
+    student_name: str
+    student_identifier: str
+    text_body: str
+    submitted_at: datetime
+    marks: float | None = None
+    feedback: str | None = None
+    is_published: bool
+    original_filename: str | None = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+class QuizCreate(BaseModel):
+    section_id: int
+    title: str = Field(..., min_length=1, max_length=240)
+    instructions: str = ""
+    max_marks: float = Field(..., gt=0)
+    available_from: datetime | None = None
+    available_until: datetime | None = None
+    max_attempts: int = Field(1, ge=1, le=10)
+    is_published: bool = False
+
+
+class QuizQuestionCreate(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    options: list[str] = Field(..., min_length=2, max_length=6)
+    correct_option: int = Field(..., ge=0)
+    marks: float = Field(1, gt=0)
+
+
+class QuizAttemptRequest(BaseModel):
+    answers: dict[str, int]
+
+
+class PaginatedAuditLogsResponse(BaseModel):
+    items: list[AuditLogResponse]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+
+
+AttendanceStatus = Literal["PRESENT", "ABSENT", "LATE", "EXCUSED"]
+
+
+class AcademicSessionCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=160)
+    academic_year: str = Field(..., min_length=4, max_length=40)
+    term: str = Field(..., min_length=1, max_length=80)
+    start_date: date
+    end_date: date
+    is_active: bool = True
+
+    @model_validator(mode="after")
+    def valid_dates(self):
+        if self.end_date < self.start_date:
+            raise ValueError("end_date cannot be before start_date")
+        return self
+
+
+class AcademicSessionResponse(AcademicSessionCreate):
+    id: int
+    created_at: datetime
+    updated_at: datetime
+    model_config = {"from_attributes": True}
+
+
+class CourseCreate(BaseModel):
+    code: str = Field(..., min_length=2, max_length=40)
+    title: str = Field(..., min_length=2, max_length=160)
+    department: str = Field(..., min_length=2, max_length=120)
+    contact_hours: float | None = Field(default=None, ge=0)
+    is_active: bool = True
+
+
+class CourseResponse(CourseCreate):
+    id: int
+    created_at: datetime
+    model_config = {"from_attributes": True}
+
+
+class SectionCreate(BaseModel):
+    academic_session_id: int = Field(..., gt=0)
+    course_id: int = Field(..., gt=0)
+    name: str = Field(..., min_length=1, max_length=80)
+    instructor_name: str | None = Field(default=None, max_length=160)
+    schedule_metadata: dict[str, Any] = {}
+    is_active: bool = True
+
+
+class SectionResponse(SectionCreate):
+    id: int
+    course_code: str
+    course_title: str
+    session_name: str
+
+
+class EnrollmentCreate(BaseModel):
+    student_id: int = Field(..., gt=0)
+    section_id: int = Field(..., gt=0)
+    effective_start: date
+    effective_end: date | None = None
+
+    @model_validator(mode="after")
+    def valid_dates(self):
+        if self.effective_end and self.effective_end < self.effective_start:
+            raise ValueError("effective_end cannot be before effective_start")
+        return self
+
+
+class EnrollmentResponse(BaseModel):
+    id: int
+    student_id: int
+    student_name: str
+    student_identifier: str
+    section_id: int
+    status: str
+    effective_start: date
+    effective_end: date | None
+
+
+class AttendanceSessionCreate(BaseModel):
+    section_id: int = Field(..., gt=0)
+    meeting_date: date
+    sequence: int = Field(default=1, ge=1)
+    start_time: str | None = Field(default=None, max_length=10)
+    end_time: str | None = Field(default=None, max_length=10)
+
+
+class AttendanceRecordInput(BaseModel):
+    enrollment_id: int = Field(..., gt=0)
+    status: AttendanceStatus
+    remarks: str | None = Field(default=None, max_length=500)
+
+
+class AttendanceSaveRequest(BaseModel):
+    records: list[AttendanceRecordInput] = Field(..., min_length=1)
+
+
+class AttendanceCorrectionRequest(BaseModel):
+    new_status: AttendanceStatus
+    reason: str = Field(..., min_length=3, max_length=500)
+
+
+class AttendanceRecordResponse(BaseModel):
+    id: int
+    enrollment_id: int
+    student_id: int
+    student_name: str
+    student_identifier: str
+    status: AttendanceStatus
+    remarks: str | None
+
+
+class AttendanceSessionResponse(BaseModel):
+    id: int
+    section_id: int
+    meeting_date: date
+    sequence: int
+    status: str
+    records: list[AttendanceRecordResponse]
+    present_count: int
+    absent_count: int
+    late_count: int
+    excused_count: int
+
+
+class AttendanceCorrectionResponse(BaseModel):
+    id: int
+    attendance_record_id: int
+    previous_status: str
+    new_status: str
+    reason: str
+    corrected_by: int
+    corrected_at: datetime
+
+
+class AttendanceSummaryResponse(BaseModel):
+    student_id: int
+    student_name: str
+    student_identifier: str
+    section_id: int | None
+    finalized_present: int
+    finalized_late: int
+    finalized_absent: int
+    finalized_excused: int
+    attendance_percentage: float
 
 
 StudentDetailResponse.model_rebuild()

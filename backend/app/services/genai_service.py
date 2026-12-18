@@ -395,6 +395,34 @@ class OllamaProvider(LLMProvider):
         )
 
 
+class BedrockProvider(LLMProvider):
+    provider_name = "bedrock"
+
+    def __init__(self, region: str, model: str):
+        self.region = region.strip() or "us-east-1"
+        self.model = model.strip()
+
+    def _client(self):
+        try:
+            import boto3
+        except ImportError as exc:
+            raise ValueError("AWS Bedrock support is not installed") from exc
+        return boto3.client("bedrock-runtime", region_name=self.region)
+
+    def generate_email(self, stakeholder_type: StakeholderType, facts: dict) -> GeneratedCommunication:
+        if not self.model:
+            raise ValueError("Bedrock model ID is not configured")
+        response = self._client().converse(
+            modelId=self.model,
+            system=[{"text": SYSTEM_GUARDRAIL_PROMPT}],
+            messages=[{"role": "user", "content": [{"text": _build_user_prompt(stakeholder_type, facts)}]}],
+            inferenceConfig={"temperature": 0.2, "maxTokens": 1200},
+        )
+        text = response["output"]["message"]["content"][0]["text"]
+        subject, body = _extract_json_subject_body(text)
+        return GeneratedCommunication(subject=subject, body=body, provider_used=self.provider_name, model_used=self.model)
+
+
 def resolve_provider(cfg: RuntimeConfig) -> LLMProvider:
     if cfg.llm_provider == "gemini" and cfg.gemini_api_key.strip():
         return GeminiProvider(api_key=cfg.gemini_api_key, model=cfg.gemini_model)
@@ -406,12 +434,53 @@ def resolve_provider(cfg: RuntimeConfig) -> LLMProvider:
         )
     if cfg.llm_provider == "ollama":
         return OllamaProvider(base_url=cfg.ollama_base_url, model=cfg.ollama_model)
+    if cfg.llm_provider == "bedrock":
+        return BedrockProvider(region=cfg.bedrock_region, model=cfg.bedrock_model)
     reason = (
         None
         if cfg.llm_provider == "template"
         else f"{cfg.llm_provider} API key/endpoint not configured; used deterministic template fallback"
     )
     return TemplateFallbackProvider(fallback_reason=reason)
+
+
+def test_provider_connection(cfg: RuntimeConfig) -> dict[str, str | bool | None]:
+    """Perform a small server-side connectivity check without exposing secrets."""
+    provider = cfg.llm_provider
+    if provider == "template":
+        return {"ok": True, "provider": "template", "model": "deterministic-template-v1", "message": "Deterministic template provider is available."}
+    if provider == "openai":
+        if not cfg.openai_api_key.strip():
+            raise ValueError("OpenAI-compatible API key is not configured")
+        url = f"{cfg.openai_base_url.rstrip('/')}/chat/completions"
+        payload = {"model": cfg.openai_model, "messages": [{"role": "user", "content": "Reply with exactly: CONNECTION_OK"}], "max_tokens": 8, "temperature": 0}
+        with httpx.Client(timeout=10.0) as client:
+            response = client.post(url, headers={"Authorization": f"Bearer {cfg.openai_api_key}", "Content-Type": "application/json"}, json=payload)
+            response.raise_for_status()
+        return {"ok": True, "provider": "openai", "model": cfg.openai_model, "message": "OpenAI-compatible provider connection successful."}
+    if provider == "gemini":
+        if not cfg.gemini_api_key.strip():
+            raise ValueError("Gemini API key is not configured")
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{cfg.gemini_model}:generateContent"
+        with httpx.Client(timeout=10.0) as client:
+            response = client.post(url, params={"key": cfg.gemini_api_key}, json={"contents": [{"parts": [{"text": "Reply with exactly: CONNECTION_OK"}]}], "generationConfig": {"maxOutputTokens": 8}})
+            response.raise_for_status()
+        return {"ok": True, "provider": "gemini", "model": cfg.gemini_model, "message": "Gemini provider connection successful."}
+    if provider == "bedrock":
+        if not cfg.bedrock_model.strip():
+            raise ValueError("Bedrock model ID is not configured")
+        response = BedrockProvider(cfg.bedrock_region, cfg.bedrock_model)._client().converse(
+            modelId=cfg.bedrock_model,
+            messages=[{"role": "user", "content": [{"text": "Reply with exactly: CONNECTION_OK"}]}],
+            inferenceConfig={"maxTokens": 8, "temperature": 0},
+        )
+        if not response.get("output", {}).get("message", {}).get("content"):
+            raise ValueError("Bedrock returned an invalid response")
+        return {"ok": True, "provider": "bedrock", "model": cfg.bedrock_model, "message": "Amazon Bedrock connection successful."}
+    with httpx.Client(timeout=10.0) as client:
+        response = client.post(f"{cfg.ollama_base_url.rstrip('/')}/api/chat", json={"model": cfg.ollama_model, "stream": False, "messages": [{"role": "user", "content": "Reply with exactly: CONNECTION_OK"}]})
+        response.raise_for_status()
+    return {"ok": True, "provider": "ollama", "model": cfg.ollama_model, "message": "Ollama provider connection successful."}
 
 
 def generate_stakeholder_communication(

@@ -26,3 +26,54 @@ frontend/dist/
 # IDE
 .idea/
 .vscode/
+
+# =========================
+# Local secrets
+# =========================
+.env
+backend/.env
+.env.*
+!.env.example
+!backend/.env.example
+
+# =========================
+# Python
+# =========================
+.venv/
+.venv-linux/
+backend/.venv-linux/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# =========================
+# Frontend / Node
+# =========================
+node_modules/
+dist/
+*.tsbuildinfo
+
+# =========================
+# Playwright
+# =========================
+playwright-report/
+test-results/
+
+# =========================
+# Local databases
+# =========================
+*.db
+*.sqlite
+*.sqlite3
+
+# =========================
+# IDE / OS
+# =========================
+.vscode/
+.idea/
+.DS_Store
+
+# Additional local/generated environments
+portable/
+backend/.venv/

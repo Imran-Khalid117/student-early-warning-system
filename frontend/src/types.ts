@@ -188,7 +188,7 @@ export interface EmailDeliveryLog {
 }
 
 export interface SystemSettings {
-  llm_provider: 'template' | 'gemini' | 'openai' | 'ollama';
+  llm_provider: 'template' | 'gemini' | 'openai' | 'ollama' | 'bedrock';
   gemini_model: string;
   gemini_api_key_set: boolean;
   openai_base_url: string;
@@ -196,6 +196,8 @@ export interface SystemSettings {
   openai_api_key_set: boolean;
   ollama_base_url: string;
   ollama_model: string;
+  bedrock_region: string;
+  bedrock_model: string;
   smtp_enabled: boolean;
   smtp_host: string;
   smtp_port: number;

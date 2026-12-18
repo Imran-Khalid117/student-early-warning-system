@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -6,6 +7,31 @@ from app.models import SystemSetting
 from app.schemas import SystemSettingsResponse, SystemSettingsUpdate
 
 SECRET_KEYS = {"gemini_api_key", "openai_api_key", "smtp_password"}
+ENCRYPTED_PREFIX = "enc:v1:"
+
+
+def _fernet() -> Fernet:
+    if not settings.settings_encryption_key.strip():
+        raise ValueError(
+            "SETTINGS_ENCRYPTION_KEY is required before secrets can be saved in the database"
+        )
+    try:
+        return Fernet(settings.settings_encryption_key.encode("utf-8"))
+    except ValueError as exc:
+        raise ValueError("SETTINGS_ENCRYPTION_KEY is not a valid Fernet key") from exc
+
+
+def _decrypt_secret(value: str) -> str:
+    if not value.startswith(ENCRYPTED_PREFIX):
+        return value  # Legacy plaintext is preserved until an explicit migration.
+    try:
+        return _fernet().decrypt(value[len(ENCRYPTED_PREFIX):].encode("utf-8")).decode("utf-8")
+    except InvalidToken as exc:
+        raise ValueError("A stored setting could not be decrypted with SETTINGS_ENCRYPTION_KEY") from exc
+
+
+def encrypt_secret(value: str) -> str:
+    return ENCRYPTED_PREFIX + _fernet().encrypt(value.encode("utf-8")).decode("utf-8")
 
 
 @dataclass
@@ -18,6 +44,8 @@ class RuntimeConfig:
     openai_model: str
     ollama_base_url: str
     ollama_model: str
+    bedrock_region: str
+    bedrock_model: str
     smtp_enabled: bool
     smtp_host: str
     smtp_port: int
@@ -33,44 +61,18 @@ def _get_map(db: Session) -> dict[str, str]:
     return {row.key: row.value for row in rows}
 
 
-def get_runtime_config(db: Session) -> RuntimeConfig:
-    stored = _get_map(db)
-
-    def val(key: str, default: str) -> str:
-        return stored.get(key, default)
-
-    def bool_val(key: str, default: bool) -> bool:
-        raw = stored.get(key)
-        if raw is None:
-            return default
-        return raw.lower() in {"1", "true", "yes", "on"}
-
-    def int_val(key: str, default: int) -> int:
-        raw = stored.get(key)
-        if raw is None or not raw.strip():
-            return default
-        try:
-            return int(raw)
-        except ValueError:
-            return default
-
+def get_runtime_config(db: Session | None = None) -> RuntimeConfig:
+    """Load AI and email configuration from deployment environment only."""
     return RuntimeConfig(
-        llm_provider=val("llm_provider", settings.llm_provider),
-        gemini_api_key=val("gemini_api_key", settings.gemini_api_key),
-        gemini_model=val("gemini_model", settings.gemini_model),
-        openai_api_key=val("openai_api_key", settings.openai_api_key),
-        openai_base_url=val("openai_base_url", settings.openai_base_url),
-        openai_model=val("openai_model", settings.openai_model),
-        ollama_base_url=val("ollama_base_url", settings.ollama_base_url),
-        ollama_model=val("ollama_model", settings.ollama_model),
-        smtp_enabled=bool_val("smtp_enabled", settings.smtp_enabled),
-        smtp_host=val("smtp_host", settings.smtp_host),
-        smtp_port=int_val("smtp_port", settings.smtp_port),
-        smtp_username=val("smtp_username", settings.smtp_username),
-        smtp_password=val("smtp_password", settings.smtp_password),
-        smtp_use_tls=bool_val("smtp_use_tls", settings.smtp_use_tls),
-        smtp_from_email=val("smtp_from_email", settings.smtp_from_email),
-        smtp_from_name=val("smtp_from_name", settings.smtp_from_name),
+        llm_provider=settings.llm_provider, gemini_api_key=settings.gemini_api_key,
+        gemini_model=settings.gemini_model, openai_api_key=settings.openai_api_key,
+        openai_base_url=settings.openai_base_url, openai_model=settings.openai_model,
+        ollama_base_url=settings.ollama_base_url, ollama_model=settings.ollama_model,
+        bedrock_region=settings.bedrock_region, bedrock_model=settings.bedrock_model,
+        smtp_enabled=settings.smtp_enabled, smtp_host=settings.smtp_host,
+        smtp_port=settings.smtp_port, smtp_username=settings.smtp_username,
+        smtp_password=settings.smtp_password, smtp_use_tls=settings.smtp_use_tls,
+        smtp_from_email=settings.smtp_from_email, smtp_from_name=settings.smtp_from_name,
     )
 
 
@@ -85,6 +87,8 @@ def get_public_settings(db: Session) -> SystemSettingsResponse:
         openai_api_key_set=bool(cfg.openai_api_key.strip()),
         ollama_base_url=cfg.ollama_base_url,
         ollama_model=cfg.ollama_model,
+        bedrock_region=cfg.bedrock_region,
+        bedrock_model=cfg.bedrock_model,
         smtp_enabled=cfg.smtp_enabled,
         smtp_host=cfg.smtp_host,
         smtp_port=cfg.smtp_port,
@@ -104,6 +108,8 @@ def update_runtime_settings(db: Session, payload: SystemSettingsUpdate) -> Syste
         if key in SECRET_KEYS and isinstance(value, str) and value == "":
             continue
         str_val = str(value).lower() if isinstance(value, bool) else str(value)
+        if key in SECRET_KEYS:
+            str_val = encrypt_secret(str_val)
         row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
         if row:
             row.value = str_val
